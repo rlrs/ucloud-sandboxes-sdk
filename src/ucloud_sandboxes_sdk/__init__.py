@@ -15,6 +15,7 @@ from .client import (
     JobOutputTruncatedError,
     SandboxApiError,
     SandboxClient,
+    SandboxDedicatedAllocation,
     SandboxExecResult,
     SandboxFilesystemSpec,
     SandboxGroupError,
@@ -26,6 +27,7 @@ from .client import (
     SandboxJobRecord,
     SandboxLinuxHostSpec,
     SandboxProfile,
+    SandboxResourceClass,
     SandboxSecuritySpec,
     SandboxSpec,
     SandboxSshSpec,
@@ -46,7 +48,7 @@ from .relay import (
     model_relay_env,
 )
 
-__version__ = "0.4.39"
+__version__ = "0.5.0"
 
 __all__ = [
     "AsyncExecHandle",
@@ -64,6 +66,7 @@ __all__ = [
     "JobOutputTruncatedError",
     "SandboxApiError",
     "SandboxClient",
+    "SandboxDedicatedAllocation",
     "SandboxExecResult",
     "SandboxFilesystemSpec",
     "SandboxGroupError",
@@ -75,6 +78,7 @@ __all__ = [
     "SandboxJobRecord",
     "SandboxLinuxHostSpec",
     "SandboxProfile",
+    "SandboxResourceClass",
     "SandboxNetworkPolicy",
     "SandboxSecuritySpec",
     "SandboxSpec",
