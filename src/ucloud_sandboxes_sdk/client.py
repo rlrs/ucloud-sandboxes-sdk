@@ -139,6 +139,7 @@ if hasattr(os, "register_at_fork"):
 
 
 SANDBOX_PROFILES = {"container", "linux_host"}
+SANDBOX_RESOURCE_CLASSES = {"shared", "dedicated"}
 DEFAULT_LINUX_HOST_WRITABLE_PATHS = (
     "/run",
     "/run/lock",
@@ -159,6 +160,7 @@ DEFAULT_LINUX_HOST_WRITABLE_PATHS = (
     "/workspace",
 )
 SandboxProfile = Literal["container", "linux_host"]
+SandboxResourceClass = Literal["shared", "dedicated"]
 
 
 def _exec_event_wait_seconds(client: object, requested: float | None) -> float:
@@ -355,6 +357,34 @@ class SandboxSshTarget:
 
 
 @dataclass(frozen=True)
+class SandboxDedicatedAllocation:
+    """Dedicated CPU and memory reservation assigned by the worker."""
+
+    cpus: tuple[int, ...]
+    cpuset: str
+    memory_mb: int
+
+    @classmethod
+    def from_payload(cls, raw: object) -> "SandboxDedicatedAllocation | None":
+        if not isinstance(raw, dict):
+            return None
+        cpus_raw = raw.get("cpus")
+        cpuset = raw.get("cpuset")
+        memory_mb = raw.get("memory_mb")
+        if (
+            not isinstance(cpus_raw, list)
+            or not cpus_raw
+            or not all(type(cpu) is int and cpu >= 0 for cpu in cpus_raw)
+            or not isinstance(cpuset, str)
+            or not cpuset
+            or type(memory_mb) is not int
+            or memory_mb <= 0
+        ):
+            return None
+        return cls(cpus=tuple(cpus_raw), cpuset=cpuset, memory_mb=memory_mb)
+
+
+@dataclass(frozen=True)
 class SandboxSpec:
     id: str
     image: "Image"
@@ -383,10 +413,16 @@ class SandboxSpec:
     # Read-only toolkits under /opt/ucloud/toolkits/<name>, stacked on the image
     # by the gateway: "name:tag" or "name@sha256:<root>" (at most 4).
     toolkits: Sequence[str] = ()
+    resource_class: SandboxResourceClass = "shared"
 
     def __post_init__(self) -> None:
         if isinstance(self.toolkits, str):
             raise TypeError("toolkits must be a sequence of toolkit references")
+        if self.resource_class not in SANDBOX_RESOURCE_CLASSES:
+            raise ValueError(
+                "resource_class must be one of: "
+                + ", ".join(sorted(SANDBOX_RESOURCE_CLASSES))
+            )
         if not isinstance(self.network_policy, SandboxNetworkPolicy):
             raise TypeError("network_policy must be a SandboxNetworkPolicy")
         if self.profile not in SANDBOX_PROFILES:
@@ -417,6 +453,24 @@ class SandboxSpec:
             raise ValueError("managed_process sandboxes are started with start_job()")
         if self.managed_process and self.profile != "container":
             raise ValueError("managed_process currently requires profile='container'")
+        if self.resource_class == "dedicated":
+            if (
+                self.cpus is None
+                or isinstance(self.cpus, bool)
+                or self.cpus < 1
+                or not float(self.cpus).is_integer()
+            ):
+                raise ValueError(
+                    "dedicated sandboxes require cpus to be a positive whole number"
+                )
+            if (
+                self.memory_mb is None
+                or isinstance(self.memory_mb, bool)
+                or self.memory_mb <= 0
+            ):
+                raise ValueError("dedicated sandboxes require explicit positive memory_mb")
+            if self.parkable:
+                raise ValueError("dedicated sandboxes cannot be parkable")
         payload = dict(vars(self))
         payload.update(
             image=_image_reference(self.image),
@@ -442,6 +496,8 @@ class SandboxSpec:
             payload["toolkits"] = [str(item) for item in self.toolkits]
         else:
             payload.pop("toolkits")  # Requests without toolkits are unchanged.
+        if self.resource_class == "shared":
+            payload.pop("resource_class")  # Shared requests keep their exact wire shape.
         return payload
 
     @classmethod
@@ -462,6 +518,7 @@ class SandboxSpec:
         ssh: SandboxSshSpec | None = None,
         linux_host: SandboxLinuxHostSpec | None = None,
         labels: Mapping[str, str] | None = None,
+        resource_class: SandboxResourceClass = "shared",
     ) -> "SandboxSpec":
         """Build a VM-like benchmark sandbox with the gateway's host defaults."""
 
@@ -483,6 +540,7 @@ class SandboxSpec:
             filesystem=None,
             linux_host=linux_host or SandboxLinuxHostSpec(),
             labels=dict(labels or {}),
+            resource_class=resource_class,
         )
 
 
@@ -754,6 +812,10 @@ class SandboxGroupMember:
     @property
     def placed(self) -> bool:
         return self.status not in SANDBOX_GROUP_UNPLACED_STATES
+
+    @property
+    def dedicated(self) -> SandboxDedicatedAllocation | None:
+        return SandboxDedicatedAllocation.from_payload(self.record.get("dedicated"))
 
 
 @dataclass(frozen=True)
@@ -1122,6 +1184,10 @@ class SandboxHandle:
     id: str
     record: JsonObject = field(default_factory=dict)
     create_response: JsonObject = field(default_factory=dict)
+
+    @property
+    def dedicated(self) -> SandboxDedicatedAllocation | None:
+        return SandboxDedicatedAllocation.from_payload(self.record.get("dedicated"))
 
     def delete(self) -> JsonObject:
         return self.client.delete_sandbox(self.id)
@@ -2313,6 +2379,10 @@ class AsyncSandboxHandle:
     id: str
     record: JsonObject = field(default_factory=dict)
     create_response: JsonObject = field(default_factory=dict)
+
+    @property
+    def dedicated(self) -> SandboxDedicatedAllocation | None:
+        return SandboxDedicatedAllocation.from_payload(self.record.get("dedicated"))
 
     async def delete(self) -> JsonObject:
         return await self.client.delete_sandbox(self.id)

@@ -38,6 +38,7 @@ from ucloud_sandboxes_sdk import (
     AsyncSandboxHandle,
     Image,
     SandboxApiError,
+    SandboxResourceClass,
     SandboxSecuritySpec,
     SandboxSpec,
     SandboxSshSpec,
@@ -79,6 +80,7 @@ class _InspectSettings:
     build_timeout_seconds: int
     retry_interval_seconds: float
     network_policy: SandboxNetworkPolicy = SandboxNetworkPolicy()
+    resource_class: SandboxResourceClass = "shared"
     cpus_explicit: bool = False
     memory_mb_explicit: bool = False
 
@@ -205,6 +207,7 @@ class UCloudSandboxEnvironment(SandboxEnvironment):
                     ),
                     security=settings.security,
                     labels=labels,
+                    resource_class=settings.resource_class,
                 ),
                 settings=settings,
             )
@@ -781,6 +784,7 @@ def _settings_from_env() -> _InspectSettings:
             if "UCLOUD_SANDBOX_RELAY" in os.environ
             else SandboxNetworkPolicy()
         ),
+        resource_class=_resource_class_from_env(),
         ssh_enabled=ssh_enabled,
         ssh_user=os.environ.get("UCLOUD_SANDBOX_SSH_USER", "root"),
         security=_security_from_env(),
@@ -800,6 +804,13 @@ def _settings_from_env() -> _InspectSettings:
         cpus_explicit=cpus is not None,
         memory_mb_explicit=memory_mb is not None,
     )
+
+
+def _resource_class_from_env() -> SandboxResourceClass:
+    raw = os.environ.get("UCLOUD_SANDBOX_RESOURCE_CLASS", "shared").strip() or "shared"
+    if raw not in {"shared", "dedicated"}:
+        raise ValueError("UCLOUD_SANDBOX_RESOURCE_CLASS must be 'shared' or 'dedicated'.")
+    return raw  # type: ignore[return-value]
 
 
 def _security_from_env() -> SandboxSecuritySpec:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 - 2026-12-07
+
+- Dedicated sandbox resources (`resource_class="dedicated"`):
+  - `SandboxSpec` and `SandboxSpec.benchmark()` accept `resource_class: SandboxResourceClass = "shared"` (`"shared"` or `"dedicated"`). Shared specs omit `resource_class` on the wire so requests to older gateways stay identical. Dedicated specs validate positive integer `cpus`, explicit positive `memory_mb`, and `parkable=False`.
+  - New `SandboxDedicatedAllocation(cpus, cpuset, memory_mb)` exposed on `SandboxHandle.dedicated`, `AsyncSandboxHandle.dedicated`, and `SandboxGroupMember.dedicated` when the gateway returns `sandbox.dedicated`.
+  - Inspect AI integration reads `UCLOUD_SANDBOX_RESOURCE_CLASS` (`"shared"` or `"dedicated"`).
+
 ## 0.4.39 - 2026-10-11
 
 - Follow managed jobs with held reads instead of polling (gateway 0.9.72
