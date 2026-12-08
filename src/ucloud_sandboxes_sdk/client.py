@@ -1128,14 +1128,25 @@ class _DirectSandboxOperations:
     def write_exec_stdin(
         self,
         session_id: str,
-        data: str,
+        data: str | bytes | bytearray | memoryview,
         *,
         eof: bool = False,
     ) -> JsonObject:
+        path = f"/v1/exec/{_quote_segment(session_id)}/stdin"
+        text, raw = _stdin_content(data)
+        if text is not None:
+            return self._request_json(
+                "POST",
+                path,
+                payload={"data": text, "eof": eof},
+            )
+        if eof:
+            path += "?eof=1"
         return self._request_json(
             "POST",
-            f"/v1/exec/{_quote_segment(session_id)}/stdin",
-            payload={"data": data, "eof": eof},
+            path,
+            body=raw,
+            content_type="application/octet-stream",
         )
 
     def close_exec_stdin(self, session_id: str) -> JsonObject:
@@ -1421,10 +1432,13 @@ class ExecHandle(_ExecState):
         self._accept_session(payload)
         return payload
 
-    def write_stdin(self, data: str | bytes, *, eof: bool = False) -> JsonObject:
-        return self.client.write_exec_stdin(
-            self.session_id, _text_payload(data), eof=eof
-        )
+    def write_stdin(
+        self,
+        data: str | bytes | bytearray | memoryview,
+        *,
+        eof: bool = False,
+    ) -> JsonObject:
+        return self.client.write_exec_stdin(self.session_id, data, eof=eof)
 
     def close_stdin(self) -> JsonObject:
         return self.client.close_exec_stdin(self.session_id)
@@ -2532,10 +2546,13 @@ class AsyncExecHandle(_ExecState):
         self._accept_session(payload)
         return payload
 
-    async def write_stdin(self, data: str | bytes, *, eof: bool = False) -> JsonObject:
-        return await self.client.write_exec_stdin(
-            self.session_id, _text_payload(data), eof=eof
-        )
+    async def write_stdin(
+        self,
+        data: str | bytes | bytearray | memoryview,
+        *,
+        eof: bool = False,
+    ) -> JsonObject:
+        return await self.client.write_exec_stdin(self.session_id, data, eof=eof)
 
     async def close_stdin(self) -> JsonObject:
         return await self.client.close_exec_stdin(self.session_id)
@@ -2723,9 +2740,13 @@ class AsyncSandboxProcess:
         try:
             async for event in self.handle.events():
                 stream = event.get("stream")
-                data = event.get("data")
-                if isinstance(data, str) and data:
-                    encoded = data.encode("utf-8")
+                data_base64 = event.get("data_base64")
+                if isinstance(data_base64, str) and data_base64:
+                    encoded = base64.b64decode(data_base64, validate=True)
+                else:
+                    data = event.get("data")
+                    encoded = data.encode("utf-8") if isinstance(data, str) and data else b""
+                if encoded:
                     if stream == "stdout":
                         self.stdout.feed_data(encoded)
                     elif stream == "stderr":
@@ -3385,7 +3406,7 @@ class AsyncSandboxClient(_DirectSandboxOperations):
     async def write_exec_stdin(
         self,
         session_id: str,
-        data: str,
+        data: str | bytes | bytearray | memoryview,
         *,
         eof: bool = False,
     ) -> JsonObject:
@@ -4829,10 +4850,18 @@ def _exec_events_path(
     return f"/v1/exec/{_quote_segment(session_id)}/events?{query}"
 
 
-def _text_payload(data: str | bytes) -> str:
-    if isinstance(data, bytes):
-        return data.decode("utf-8")
-    return data
+def _stdin_content(
+    data: str | bytes | bytearray | memoryview,
+) -> tuple[str | None, bytes | None]:
+    if isinstance(data, str):
+        return data, None
+    if isinstance(data, (bytes, bytearray, memoryview)):
+        raw = bytes(data)
+        try:
+            return raw.decode("utf-8"), None
+        except UnicodeDecodeError:
+            return None, raw
+    raise TypeError("stdin data must be str or bytes")
 
 
 def _bytes_payload(data: str | bytes) -> bytes:

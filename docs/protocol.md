@@ -234,9 +234,11 @@ Terminal statuses are:
 
 Interactive exec sessions additionally support stdin and signals:
 
-- `POST /v1/exec/<session>/stdin`
+- `POST /v1/exec/<session>/stdin` with JSON `{"data": "<utf-8>", "eof": false}` or raw `Content-Type: application/octet-stream` (optional `?eof=1`) for arbitrary/non-UTF-8 bytes
 - `POST /v1/exec/<session>/close-stdin`
 - `POST /v1/exec/<session>/signal` with `{"signal": 15}`
+
+When stdout or stderr contains non-UTF-8 bytes, exec events carry `"data_base64"` with the exact raw bytes alongside replacement-decoded `"data"`; `AsyncSandboxProcess` decodes `"data_base64"` when present.
 
 The signal endpoint is idempotent after the exec session becomes terminal.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 - 2026-12-08
+
+- Binary-safe interactive exec stdio (`write_stdin`, `write_exec_stdin`, `AsyncSandboxProcess`):
+  - `ExecHandle.write_stdin()`, `AsyncExecHandle.write_stdin()`, and `write_exec_stdin()` send non-UTF-8 `bytes`/`bytearray`/`memoryview` payloads as raw `Content-Type: application/octet-stream` (with `?eof=1` when `eof=True`) instead of raising `UnicodeDecodeError` in `data.decode("utf-8")`. Valid UTF-8 `bytes` and `str` continue using JSON `{"data": ..., "eof": ...}` for backward compatibility with older workers.
+  - `AsyncSandboxProcess._pump()` decodes `"data_base64"` on exec stdout/stderr events when present so non-UTF-8 output round-trips losslessly.
+
 ## 0.5.0 - 2026-12-07
 
 - Dedicated sandbox resources (`resource_class="dedicated"`):

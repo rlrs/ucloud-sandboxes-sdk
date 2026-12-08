@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -1332,6 +1333,157 @@ class SandboxSdkTests(unittest.TestCase):
         self.assertEqual(returncode, 0)
         self.assertTrue(session_id.startswith("exec-"))
 
+    def test_write_stdin_sends_octet_stream_for_non_utf8_bytes_and_decodes_binary_stdout(
+        self,
+    ) -> None:
+        binary_frame = b"\x00\x00\x00\x9e{}\xff"
+        binary_b64 = base64.b64encode(binary_frame).decode("ascii")
+        recorded_stdin_requests: list[dict[str, object]] = []
+
+        def responder(
+            method: str,
+            url: str,
+            kwargs: dict[str, object],
+            _call: int,
+        ) -> _AsyncResponse:
+            parsed = urlparse(str(url))
+            path = parsed.path
+            if method == "POST" and path.endswith("/exec"):
+                return _AsyncResponse(
+                    json.dumps(
+                        {
+                            "session": {
+                                "id": "exec-bin",
+                                "sandbox_id": "sbx-bin",
+                                "status": "running",
+                                "exit_code": None,
+                                "stdin_open": True,
+                            },
+                            "events": [
+                                {"sequence": 1, "stream": "status", "data": "started"}
+                            ],
+                        }
+                    ),
+                    status=201,
+                )
+            if method == "POST" and path.endswith("/stdin"):
+                headers = {
+                    k.lower(): v for k, v in dict(kwargs.get("headers") or {}).items()
+                }
+                recorded_stdin_requests.append(
+                    {
+                        "query": parsed.query,
+                        "content_type": headers.get("content-type"),
+                        "json": kwargs.get("json"),
+                        "data": kwargs.get("data"),
+                    }
+                )
+                return _AsyncResponse(
+                    json.dumps(
+                        {"session": {"id": "exec-bin", "status": "running", "stdin_open": True}}
+                    )
+                )
+            if method == "POST" and path.endswith("/close-stdin"):
+                return _AsyncResponse(
+                    json.dumps(
+                        {"session": {"id": "exec-bin", "status": "running", "stdin_open": False}}
+                    )
+                )
+            if method == "GET" and path.endswith("/events"):
+                return _AsyncResponse(
+                    json.dumps(
+                        {
+                            "session": {
+                                "id": "exec-bin",
+                                "status": "exited",
+                                "exit_code": 0,
+                                "final_sequence": 4,
+                            },
+                            "events": [
+                                {
+                                    "sequence": 2,
+                                    "stream": "stdout",
+                                    "data": "\x00\x00\x00\ufffd{}\ufffd",
+                                    "data_base64": binary_b64,
+                                },
+                                {
+                                    "sequence": 3,
+                                    "stream": "stdout",
+                                    "data": "ok\n",
+                                },
+                                {
+                                    "sequence": 4,
+                                    "stream": "exit",
+                                    "data": "",
+                                    "exit_code": 0,
+                                },
+                            ],
+                        }
+                    )
+                )
+            raise AssertionError(f"unexpected request: {method} {url}")
+
+        async def scenario() -> tuple[bytes, bytes, int]:
+            session = _ScriptedAsyncSession(responder)
+            client = AsyncSandboxClient("http://gateway.invalid", session=session)
+            process = await client.open_process("sbx-bin", ["cat"])
+            process.stdin.write(binary_frame)
+            await process.stdin.drain()
+            process.stdin.write(b"utf8-ok\n")
+            await process.stdin.drain()
+            await process.handle.write_stdin(b"\x9e", eof=True)
+            process.stdin.close()
+            stdout, stderr, rc = await asyncio.gather(
+                process.stdout.read(),
+                process.stderr.read(),
+                process.wait(),
+            )
+            await process.stdin.wait_closed()
+            return stdout, stderr, rc
+
+        stdout, stderr, rc = asyncio.run(scenario())
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(stderr, b"")
+        self.assertEqual(stdout, binary_frame + b"ok\n")
+        self.assertEqual(
+            recorded_stdin_requests,
+            [
+                {
+                    "query": "",
+                    "content_type": "application/octet-stream",
+                    "json": None,
+                    "data": binary_frame,
+                },
+                {
+                    "query": "",
+                    "content_type": "application/json",
+                    "json": {"data": "utf8-ok\n", "eof": False},
+                    "data": None,
+                },
+                {
+                    "query": "eof=1",
+                    "content_type": "application/octet-stream",
+                    "json": None,
+                    "data": b"\x9e",
+                },
+            ],
+        )
+
+    def test_sync_exec_handle_write_stdin_accepts_non_utf8_bytes(self) -> None:
+        binary_frame = b"\x9e\x00\xff"
+        with running_gateway() as gateway:
+            client = SandboxClient(gateway.base_url)
+            handle = client.start_exec("sandbox-one", ["cat"], stdin=True)
+            handle.write_stdin(binary_frame, eof=True)
+            with gateway.state.lock:
+                events = list(gateway.state.exec_events[handle.session_id])
+        stdin_events = [e for e in events if e.get("stream") == "stdin"]
+        self.assertEqual(len(stdin_events), 1)
+        self.assertEqual(stdin_events[0]["raw"], binary_frame)
+        self.assertEqual(stdin_events[0]["eof"], True)
+        self.assertEqual(stdin_events[0]["content_type"], "application/octet-stream")
+
     def test_async_build_image_accepts_per_call_timeout(self) -> None:
         async def scenario() -> list[object]:
             session = _ScriptedAsyncSession(
@@ -1967,6 +2119,33 @@ class FakeGatewayHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        exec_id = _exec_id_from_path(path)
+        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if (
+            exec_id is not None
+            and path.endswith("/stdin")
+            and content_type == "application/octet-stream"
+        ):
+            raw = self._read_body()
+            eof_param = parse_qs(parsed.query).get("eof", [""])[0].lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+            with self.state.lock:
+                events = self.state.exec_events.setdefault(exec_id, [])
+                events.append(
+                    {
+                        "sequence": len(events) + 1,
+                        "stream": "stdin",
+                        "raw": raw,
+                        "eof": eof_param,
+                        "content_type": content_type,
+                    }
+                )
+            self._write_json({"ok": True})
+            return
         payload = self._read_json()
         if path == "/v1/sandboxes":
             sandbox_id = str(payload.get("id") or "")
