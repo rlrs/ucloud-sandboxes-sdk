@@ -48,7 +48,7 @@ from .relay import (
     model_relay_env,
 )
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 
 __all__ = [
     "AsyncExecHandle",

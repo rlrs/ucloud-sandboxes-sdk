@@ -717,6 +717,33 @@ class SandboxSdkTests(unittest.TestCase):
         self.assertEqual(terminal.signal, 15)
         self.assertTrue(terminal.terminal)
 
+    def test_sync_managed_job_handle_works_on_unparkable_dedicated_sandbox(
+        self,
+    ) -> None:
+        with running_gateway() as gateway:
+            client = SandboxClient(gateway.base_url)
+            sandbox = client.create_sandbox(
+                SandboxSpec(
+                    id="managed-dedicated",
+                    image=Image.from_registry("busybox"),
+                    cpus=2,
+                    memory_mb=4096,
+                    disk_mb=8192,
+                    resource_class="dedicated",
+                    parkable=False,
+                    managed_process=True,
+                )
+            )
+            job = sandbox.start_agent(
+                ["/bin/sh", "-c", "run-harness"],
+                job_id="rollout-ded-1",
+            )
+            refreshed = job.refresh()
+
+        self.assertTrue(sandbox.record["spec"]["managed_process"])
+        self.assertEqual(sandbox.record["spec"]["resource_class"], "dedicated")
+        self.assertEqual(refreshed.state, "running")
+
     def test_start_agent_rejects_non_managed_sandbox_before_request(self) -> None:
         client = SandboxClient("http://gateway.invalid")
         sandbox = client_module.SandboxHandle(

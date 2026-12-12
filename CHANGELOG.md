@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2 - 2026-12-12
+
+- Allow durable managed jobs (`managed_process=True`, `start_agent()`) on non-parkable sandboxes, including `resource_class="dedicated"`:
+  - `SandboxSpec.to_dict()` no longer requires `parkable=True` when `managed_process=True`.
+  - `SandboxHandle.start_agent()` and `AsyncSandboxHandle.start_agent()` validate `managed_process=True` without requiring `parkable=True`, while checkpoint-aware relay park/wake in `relay.py` continues requiring both `parkable=True` and `managed_process=True`.
+
 ## 0.5.1 - 2026-12-08
 
 - Binary-safe interactive exec stdio (`write_stdin`, `write_exec_stdin`, `AsyncSandboxProcess`):

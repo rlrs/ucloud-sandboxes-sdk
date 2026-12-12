@@ -118,6 +118,20 @@ class DedicatedSdkTests(unittest.TestCase):
                 resource_class="dedicated",
             ).to_dict()
 
+        ded_managed_payload = SandboxSpec(
+            id="ded-managed",
+            image=image,
+            cpus=2,
+            memory_mb=4096,
+            disk_mb=8192,
+            parkable=False,
+            managed_process=True,
+            resource_class="dedicated",
+        ).to_dict()
+        self.assertEqual(ded_managed_payload["resource_class"], "dedicated")
+        self.assertTrue(ded_managed_payload["managed_process"])
+        self.assertNotIn("parkable", ded_managed_payload)
+
         with self.assertRaises(ValueError):
             SandboxSpec(
                 id="bad-park",

@@ -447,8 +447,6 @@ class SandboxSpec:
                 raise TypeError(f"{name} must be a {expected.__name__} or None")
 
     def to_dict(self) -> JsonObject:
-        if self.managed_process and not self.parkable:
-            raise ValueError("managed_process requires parkable=True")
         if self.managed_process and self.command:
             raise ValueError("managed_process sandboxes are started with start_job()")
         if self.managed_process and self.profile != "container":
@@ -1251,7 +1249,7 @@ class SandboxHandle:
         max_stdout_bytes: int | None = None,
         max_stderr_bytes: int | None = None,
     ) -> "JobHandle":
-        require_agent_sandbox_record(self.record)
+        require_agent_sandbox_record(self.record, require_parkable=False)
         return self.client.start_agent(
             self.id,
             command,
@@ -2463,7 +2461,7 @@ class AsyncSandboxHandle:
         max_stdout_bytes: int | None = None,
         max_stderr_bytes: int | None = None,
     ) -> "AsyncJobHandle":
-        require_agent_sandbox_record(self.record)
+        require_agent_sandbox_record(self.record, require_parkable=False)
         return await self.client.start_agent(
             self.id,
             command,
